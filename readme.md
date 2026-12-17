@@ -26,9 +26,9 @@ https://apps.microsoft.com/home?hl=zh-CN&gl=CN
 
 
 5. Komi Store
-GitHub第三方应用商店，可跳安卓/TV版
+GitHub第三方应用商店
 官网：https://komistore.app
-项目：https://github.com/komi-store/komi-store
+项目：https://github.com/komi-store/komi-store  
 
 
 6. UniGetUI
