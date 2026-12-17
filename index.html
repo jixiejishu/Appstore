@@ -610,22 +610,24 @@
   var label=document.getElementById('themeLabel');
   var items=menu.querySelectorAll('div[data-mode]');
 
-  // 简易日出日落判断：默认按本地时间（6:00~18:00 为日间），有定位则按真实日出日落
+  // 默认兜底：无定位/无缓存时按本地时间（6:00~18:00 为日间）
   function isDaytimeByHour(){
     var h=new Date().getHours();
     return h>=6 && h<18;
   }
 
-  // 根据坐标计算当天日出日落（近似算法）
+  // 当天日期字符串（本地时区），用于缓存按天校验
+  function todayStr(){
+    var d=new Date();
+    return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
+  }
+
+  // 根据坐标计算当天日出日落（近似算法），返回本地「分钟」或 null
   function sunTimes(lat,lng){
-    var rad=Math.PI/180, day=Math.floor((Date.now()/86400000)+25569.5);
-    function time(zone){
-      var t=(day+0.5+zone/24-Math.floor(day+0.5+zone/24));
-      var h=Math.floor(t*24), m=Math.floor((t*24-h)*60);
-      return h*60+m;
-    }
-    // 简化：用经典公式求日出日落时角
-    var N=Math.floor((Date.now()-new Date(new Date().getFullYear(),0,0))/86400000);
+    var rad=Math.PI/180;
+    var now=new Date();
+    var startOfYear=new Date(now.getFullYear(),0,0);
+    var N=Math.floor((now.getTime()-startOfYear.getTime())/86400000);
     var lngHour=lng/15;
     function sun(rising){
       var t=N+((rising?6:18)-lngHour)/24;
@@ -647,14 +649,24 @@
     return {sunrise:sun(true),sunset:sun(false)};
   }
 
+  // 读取缓存；仅当缓存是「今天」才有效，否则视为无缓存
+  function validCache(){
+    try{
+      var c=JSON.parse(localStorage.getItem('sun-cache')||'null');
+      if(c && c.date===todayStr() && c.rise && c.set) return c;
+    }catch(e){}
+    return null;
+  }
+
   function applyAuto(){
-    var stored=null;
-    try{stored=localStorage.getItem('sun-cache');}catch(e){}
+    var c=validCache();
     var day;
-    if(stored){
-      try{var c=JSON.parse(stored);day=(Date.now()>=c.rise&&Date.now()<c.set);}catch(e){day=isDaytimeByHour();}
+    if(c){
+      day=(Date.now()>=c.rise && Date.now()<c.set);
     }else{
+      // 缓存过期/缺失：先用按时段兜底，保证打开即正确；同时后台重新算真实日出日落
       day=isDaytimeByHour();
+      tryGeo();
     }
     setTheme(day?'light':'dark');
   }
@@ -675,18 +687,20 @@
     if(mode==='auto') applyAuto(); else setTheme(mode);
   }
 
-  // 尝试获取定位以使用真实日出日落
+  // 尝试获取定位以使用真实日出日落；成功后按「今天」写入缓存
+  var geoTried=false;
   function tryGeo(){
     if(!navigator.geolocation) return;
+    if(geoTried) return;      // 本次会话只主动询问一次，避免频繁弹权限
+    geoTried=true;
     navigator.geolocation.getCurrentPosition(function(p){
       var s=sunTimes(p.coords.latitude,p.coords.longitude);
       if(!s.sunrise||!s.sunset) return;
-      var now=new Date(), today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
-      var rise=today.getTime()+s.sunrise*60000, set=today.getTime()+s.sunset*60000;
-      try{localStorage.setItem('sun-cache',JSON.stringify({rise:rise,set:set}));}catch(e){}
-      var mode=getMode();
-      if(mode==='auto') setMode('auto');
-    },function(){},{timeout:4000});
+      var base=new Date(), todayBase=new Date(base.getFullYear(),base.getMonth(),base.getDate());
+      var rise=todayBase.getTime()+s.sunrise*60000, set=todayBase.getTime()+s.sunset*60000;
+      try{localStorage.setItem('sun-cache',JSON.stringify({date:todayStr(),rise:rise,set:set}));}catch(e){}
+      if(getMode()==='auto') applyAuto();
+    },function(){ /* 用户拒绝或超时：保持按时段兜底 */ },{timeout:5000,maximumAge:600000});
   }
 
   function getMode(){try{return localStorage.getItem(KEY)||'auto';}catch(e){return 'auto';}}
@@ -694,8 +708,11 @@
   // 初始化
   setMode(getMode());
   tryGeo();
-  // 每分钟检查一次（自动模式下跨日出日落自动切换）
-  setInterval(function(){ if(getMode()==='auto') applyAuto(); },60000);
+  // 每分钟检查一次：自动模式下跨日出日落自动切换；并顺带校验缓存是否跨天失效
+  setInterval(function(){
+    if(getMode()!=='auto') return;
+    applyAuto();
+  },60000);
 
   btn.addEventListener('click',function(e){e.stopPropagation();menu.classList.toggle('show');});
   items.forEach(function(it){
