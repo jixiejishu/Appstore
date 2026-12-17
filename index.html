@@ -229,10 +229,9 @@
 </head>
 <body>
 <header>
-  <div class="theme-btn" id="themeBtn"><span class="ico">🌓</span><span id="themeLabel">自动</span></div>
+  <div class="theme-btn" id="themeBtn"><span class="ico">☀️</span><span id="themeLabel">护眼</span></div>
   <div class="theme-menu" id="themeMenu">
-    <div data-mode="auto" class="active">🌓 自动(日出日落)</div>
-    <div data-mode="light">☀️ 护眼日间</div>
+    <div data-mode="light" class="active">☀️ 护眼日间</div>
     <div data-mode="dark">🌙 夜间模式</div>
   </div>
   <h1>常用应用商店导航</h1>
@@ -610,109 +609,26 @@
   var label=document.getElementById('themeLabel');
   var items=menu.querySelectorAll('div[data-mode]');
 
-  // 默认兜底：无定位/无缓存时按本地时间（6:00~18:00 为日间）
-  function isDaytimeByHour(){
-    var h=new Date().getHours();
-    return h>=6 && h<18;
-  }
-
-  // 当天日期字符串（本地时区），用于缓存按天校验
-  function todayStr(){
-    var d=new Date();
-    return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate();
-  }
-
-  // 根据坐标计算当天日出日落（近似算法），返回本地「分钟」或 null
-  function sunTimes(lat,lng){
-    var rad=Math.PI/180;
-    var now=new Date();
-    var startOfYear=new Date(now.getFullYear(),0,0);
-    var N=Math.floor((now.getTime()-startOfYear.getTime())/86400000);
-    var lngHour=lng/15;
-    function sun(rising){
-      var t=N+((rising?6:18)-lngHour)/24;
-      var M=0.9856*t-3.289;
-      var L=M+1.916*Math.sin(M*rad)+0.020*Math.sin(2*M*rad)+282.634;
-      L=(L%360+360)%360;
-      var RA=Math.atan(0.91764*Math.tan(L*rad))/rad;
-      RA=(RA%360+360)%360;
-      var Lq=Math.floor(L/90)*90, RAq=Math.floor(RA/90)*90;
-      RA=(RA+(Lq-RAq))/15;
-      var sinDec=0.39782*Math.sin(L*rad), cosDec=Math.cos(Math.asin(sinDec));
-      var cosH=(Math.cos(89.83*rad)-sinDec*Math.sin(lat*rad))/(cosDec*Math.cos(lat*rad));
-      if(cosH>1||cosH<-1) return null;
-      var H=rising?(360-Math.acos(cosH)/rad):(Math.acos(cosH)/rad);
-      H=H/15;
-      var T=H+RA-0.0658*t/60-0.004297;
-      return ((T+24)%24)*60; // 分钟
-    }
-    return {sunrise:sun(true),sunset:sun(false)};
-  }
-
-  // 读取缓存；仅当缓存是「今天」才有效，否则视为无缓存
-  function validCache(){
-    try{
-      var c=JSON.parse(localStorage.getItem('sun-cache')||'null');
-      if(c && c.date===todayStr() && c.rise && c.set) return c;
-    }catch(e){}
-    return null;
-  }
-
-  function applyAuto(){
-    var c=validCache();
-    var day;
-    if(c){
-      day=(Date.now()>=c.rise && Date.now()<c.set);
-    }else{
-      // 缓存过期/缺失：先用按时段兜底，保证打开即正确；同时后台重新算真实日出日落
-      day=isDaytimeByHour();
-      tryGeo();
-    }
-    setTheme(day?'light':'dark');
-  }
-
   function setTheme(t){
     if(t==='dark') document.documentElement.setAttribute('data-theme','dark');
     else document.documentElement.removeAttribute('data-theme');
   }
 
   function reflect(mode){
-    label.textContent = mode==='auto'?'自动':(mode==='dark'?'夜间':'护眼');
+    label.textContent = mode==='dark'?'夜间':'护眼';
     items.forEach(function(it){it.classList.toggle('active',it.getAttribute('data-mode')===mode);});
   }
+
+  function getMode(){try{return localStorage.getItem(KEY)||'light';}catch(e){return 'light';}}
 
   function setMode(mode){
     try{localStorage.setItem(KEY,mode);}catch(e){}
     reflect(mode);
-    if(mode==='auto') applyAuto(); else setTheme(mode);
+    setTheme(mode);
   }
 
-  // 尝试获取定位以使用真实日出日落；成功后按「今天」写入缓存
-  var geoTried=false;
-  function tryGeo(){
-    if(!navigator.geolocation) return;
-    if(geoTried) return;      // 本次会话只主动询问一次，避免频繁弹权限
-    geoTried=true;
-    navigator.geolocation.getCurrentPosition(function(p){
-      var s=sunTimes(p.coords.latitude,p.coords.longitude);
-      if(!s.sunrise||!s.sunset) return;
-      var base=new Date(), todayBase=new Date(base.getFullYear(),base.getMonth(),base.getDate());
-      var rise=todayBase.getTime()+s.sunrise*60000, set=todayBase.getTime()+s.sunset*60000;
-      try{localStorage.setItem('sun-cache',JSON.stringify({date:todayStr(),rise:rise,set:set}));}catch(e){}
-      if(getMode()==='auto') applyAuto();
-    },function(){ /* 用户拒绝或超时：保持按时段兜底 */ },{timeout:5000,maximumAge:600000});
-  }
-
-  function getMode(){try{return localStorage.getItem(KEY)||'auto';}catch(e){return 'auto';}}
-
-  // 初始化
+  // 初始化：默认护眼日间，读取用户手动偏好
   setMode(getMode());
-  tryGeo();
-  // 每分钟检查一次：自动模式下跨日出日落自动切换；并顺带校验缓存是否跨天失效
-  setInterval(function(){
-    if(getMode()!=='auto') return;
-    applyAuto();
-  },60000);
 
   btn.addEventListener('click',function(e){e.stopPropagation();menu.classList.toggle('show');});
   items.forEach(function(it){
